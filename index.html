@@ -6,5 +6,39 @@ let classifierPromise, scanGeneration=0;
 function scanSearch(m){mode='objet';zero=false;cat='';duration='';q=m;go('Explorer')}
 const aliases=[[/water bottle|pop bottle|plastic bottle|soda bottle/i,'Bouteille'],[/shoe box|carton/i,'Carton'],[/suitcase/i,'Valise'],[/barrel/i,'Tonneau'],[/jar/i,'Bocal'],[/jean/i,'Jean'],[/belt/i,'Ceinture'],[/toothbrush/i,'Brosse à dents'],[/corkscrew|cork/i,'Bouchon'],[/wheel/i,'Roue de vélo'],[/chest of drawers|dresser/i,'Commode']];
 async function getClassifier(){if(!classifierPromise)classifierPromise=(async()=>{const v=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs');const files=await v.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm');return v.ImageClassifier.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_classifier/efficientnet_lite0/float32/1/efficientnet_lite0.tflite'},runningMode:'IMAGE',maxResults:5});})();try{return await classifierPromise}catch(e){classifierPromise=null;throw e}}
-async function scanPhoto(file){if(!file)return;const generation=++scanGeneration;const photo=$('photo'),status=$('scanstatus'),out=$('predictions');out.replaceChildren();photo.hidden=false;const url=URL.createObjectURL(file);try{photo.src=url;status.textContent='Chargement du modèle et analyse…';await photo.decode();const classifier=await getClassifier();if(generation!==scanGeneration||!status.isConnected)return;const canvas=document.createElement('canvas');const ratio=Math.min(1,768/Math.max(photo.naturalWidth,photo.naturalHeight));canvas.width=Math.max(1,Math.round(photo.naturalWidth*ratio));canvas.height=Math.max(1,Math.round(photo.naturalHeight*ratio));canvas.getContext('2d').drawImage(photo,0,0,canvas.width,canvas.height);const predictions=classifier.classify(canvas).classifications.flatMap(c=>c.categories);status.textContent='Hypothèses du modèle — confirmez le matériau réel ci-dessous.';const seen=new Set();for(const p of predictions){if(p.score<0.05)continue;const a=aliases.find(([re])=>re.test(p.categoryName));if(a){if(seen.has(a[1]))continue;seen.add(a[1]);}const line=document.createElement('p');line.textContent=(a?a[1]:'Objet non identifié')+' — '+Math.round(p.score*100)+' %';out.append(line);const alias=aliases.find(([re])=>re.test(p.categoryName));if(alias){const m=materials.find(x=>norm(x)===norm(alias[1]))||materials.find(x=>norm(x).includes(norm(alias[1])));if(m){if(p===predictions[0]&&p.score>=0.5)$('scanmaterial').value=m;const btn=document.createElement('button');btn.textContent='Confirmer : '+m;btn.onclick=()=>scanSearch(m);out.append(btn)}}}}catch(e){if(generation===scanGeneration&&status.isConnected)status.textContent='Analyse indisponible : vérifiez Internet et la compatibilité du navigateur. Vous pouvez identifier le matériau manuellement.'}finally{URL.revokeObjectURL(url)}}
+async function scanPhoto(file){if(!file)return;const generation=++scanGeneration;const photo=$('photo'),status=$('scanstatus'),out=$('predictions');out.replaceChildren();photo.hidden=false;const url=URL.createObjectURL(file);try{photo.src=url;status.textContent='Chargement du modèle et analyse…';await photo.decode();const classifier=await getClassifier();if(generation!==scanGeneration||!status.isConnected)return;const canvas=document.createElement('canvas');const ratio=Math.min(1,768/Math.max(photo.naturalWidth,photo.naturalHeight));canvas.width=Math.max(1,Math.round(photo.naturalWidth*ratio));canvas.height=Math.max(1,Math.round(photo.naturalHeight*ratio));canvas.getContext('2d').drawImage(photo,0,0,canvas.width,canvas.height);let predictions=classifier.classify(canvas).classifications.flatMap(c=>c.categories);
+
+if(!predictions.some(p=>p.score>=0.5&&aliases.some(([re])=>re.test(p.categoryName)))){
+  try{
+    const detector=await getDetector();
+    const detected=detector.detect(canvas).detections.flatMap(d=>d.categories);
+    predictions=[...predictions,...detected].sort((a,b)=>b.score-a.score);
+  }catch(e){
+    console.warn('Détection complémentaire indisponible',e);
+  }
+}
+
+if(generation!==scanGeneration||!status.isConnected)return;status.textContent='Hypothèses du modèle — confirmez le matériau réel ci-dessous.';const seen=new Set();for(const p of predictions){if(p.score<0.05)continue;const a=aliases.find(([re])=>re.test(p.categoryName));if(a){if(seen.has(a[1]))continue;seen.add(a[1]);}const line=document.createElement('p');line.textContent=(a?a[1]:'Objet non identifié')+' — '+Math.round(p.score*100)+' %';out.append(line);const alias=aliases.find(([re])=>re.test(p.categoryName));if(alias){const m=materials.find(x=>norm(x)===norm(alias[1]))||materials.find(x=>norm(x).includes(norm(alias[1])));if(m){if(p===predictions[0]&&p.score>=0.5)$('scanmaterial').value=m;const btn=document.createElement('button');btn.textContent='Confirmer : '+m;btn.onclick=()=>scanSearch(m);out.append(btn)}}}}catch(e){if(generation===scanGeneration&&status.isConnected)status.textContent='Analyse indisponible : vérifiez Internet et la compatibilité du navigateur. Vous pouvez identifier le matériau manuellement.'}finally{URL.revokeObjectURL(url)}}
+let detectorPromise;
+
+async function getDetector() {
+  if (!detectorPromise) {
+    detectorPromise = (async () => {
+      const v = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs');
+      const files = await v.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm');
+      return v.ObjectDetector.createFromOptions(files, {
+        baseOptions: {
+          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.tflite'
+        },
+        runningMode: 'IMAGE',
+        scoreThreshold: 0.3,
+        maxResults: 5
+      });
+    })().catch(e => {
+      detectorPromise = null;
+      throw e;
+    });
+  }
+  return detectorPromise;
+}
 </script></html>
