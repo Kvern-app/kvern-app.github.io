@@ -1,0 +1,151 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KVERN - Test CLIP</title>
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #f7f7ef;
+  color: #234b36;
+  max-width: 600px;
+  margin: auto;
+  padding: 25px;
+}
+img {
+  width: 100%;
+  max-height: 350px;
+  object-fit: contain;
+  border-radius: 12px;
+  margin-top: 20px;
+}
+button {
+  background: #234b36;
+  color: white;
+  padding: 15px;
+  border: none;
+  border-radius: 10px;
+  width: 100%;
+  margin-top: 15px;
+  font-size: 17px;
+}
+button:disabled { opacity: 0.5; }
+#result {
+  background: white;
+  padding: 20px;
+  border-radius: 12px;
+  margin-top: 20px;
+  white-space: pre-line;
+}
+</style>
+</head>
+<body>
+
+<h1>KVERN</h1>
+<p>Rien ne se perd. Tout se transforme.</p>
+<h2>Test du nouveau scanner CLIP</h2>
+
+<input type="file" id="file" accept="image/*">
+<img id="photo" hidden>
+<button id="scan" disabled>Analyser la photo</button>
+<div id="result">Choisissez une photo.</div>
+
+<script type="module">
+const file = document.getElementById('file');
+const photo = document.getElementById('photo');
+const scan = document.getElementById('scan');
+const result = document.getElementById('result');
+
+let classifier;
+let selected;
+let url;
+
+const objects = {
+  "toothbrush": "Brosse à dents",
+  "plastic water bottle": "Bouteille en plastique",
+  "glass bottle": "Bouteille en verre",
+  "cardboard box": "Carton",
+  "wine cork": "Bouchon en liège",
+  "glass jar": "Bocal",
+  "blue jeans": "Jean",
+  "wooden pallet": "Palette en bois",
+  "metal food can": "Boîte de conserve",
+  "plastic bottle cap": "Bouchon en plastique",
+  "old tire": "Pneu",
+  "wooden plank": "Planche en bois",
+  "plastic bucket": "Seau",
+  "rope": "Corde",
+  "old newspaper": "Journal",
+  "egg carton": "Boîte à œufs",
+  "plastic bag": "Sac plastique",
+  "old shoe": "Chaussure",
+  "ceramic flower pot": "Pot de fleurs",
+  "compact disc": "CD",
+  "old t-shirt": "T-shirt",
+  "metal spoon": "Cuillère",
+  "scissors": "Ciseaux",
+  "sponge": "Éponge",
+  "other household object": "Autre objet"
+};
+
+file.addEventListener('change', () => {
+  selected = file.files[0];
+  if (!selected) return;
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(selected);
+  photo.src = url;
+  photo.hidden = false;
+  scan.disabled = false;
+  result.textContent = "Photo prête à être analysée.";
+});
+
+scan.addEventListener('click', async () => {
+  if (!selected) return;
+  scan.disabled = true;
+  file.disabled = true;
+
+  try {
+    if (!classifier) {
+      result.textContent =
+        "Chargement du moteur CLIP. Patientez, le premier chargement peut prendre plusieurs minutes.";
+
+      const { pipeline, env } = await import(
+        'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2'
+      );
+
+      env.allowLocalModels = false;
+      env.backends.onnx.wasm.numThreads = 1;
+
+      classifier = await pipeline(
+        'zero-shot-image-classification',
+        'Xenova/clip-vit-base-patch32',
+        { quantized: true }
+      );
+    }
+
+    result.textContent = "Analyse de la photo en cours...";
+
+    const predictions = await classifier(
+      url,
+      Object.keys(objects)
+    );
+
+    result.textContent = "Objets proposés :\n\n" +
+      predictions.slice(0, 5).map((p, i) =>
+        `${i + 1}. ${objects[p.label] || p.label} : ${(p.score * 100).toFixed(1)} %`
+      ).join('\n\n');
+
+  } catch (error) {
+    result.textContent = "Erreur : " + error.message;
+    console.error(error);
+  } finally {
+    scan.disabled = false;
+    file.disabled = false;
+  }
+});
+</script>
+
+</body>
+</html>
